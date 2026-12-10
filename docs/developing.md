@@ -12,7 +12,7 @@ To work on same-device play only, you don't need either server. Open `public/` w
 
 ## Tests
 
-The tests drive the real game in a browser (Chromium via Playwright): every action card, Nope! chains, payments, the hand limit, auto end-turn, winning, a two-player online room with chat, and the layout on phones (upright and sideways) and desktop.
+The tests drive the real game in a browser (Chromium via Playwright): every action card, Nope! chains (offered to every player), payments, the hand limit, the random first player, End turn, winning, a two-player online room with chat and the slow-connection notice, and the layout on phones (upright and sideways) and desktop.
 
 ```bash
 npm install --no-save playwright   # first time only

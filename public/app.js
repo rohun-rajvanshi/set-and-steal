@@ -90,8 +90,11 @@ function newGame(names) {
   const deck = buildDeck();
   const players = names.map(newPlayer);
   players.forEach((p) => { for (let i = 0; i < 5; i++) p.hand.push(deck.pop()); });
-  game = { v: STATE_VERSION, id: newId(), players, deck, discard: [], current: 0, plays: 3, turnNo: 0, turnStarted: Date.now(), pending: null, winner: null, log: [], drew: 0 };
+  // The first player is picked at random, never simply whoever created the room or dealt the cards.
+  const first = Math.floor(Math.random() * players.length);
+  game = { v: STATE_VERSION, id: newId(), players, deck, discard: [], current: first, plays: 3, turnNo: 0, turnStarted: Date.now(), pending: null, winner: null, log: [], drew: 0 };
   log("New game: " + names.join(", ") + ".");
+  log(players[first].name + " goes first, picked at random.");
   beginTurn();
 }
 
@@ -243,14 +246,8 @@ function advance() {
     const pd = game.pending;
     if (pd.ti >= pd.targets.length) { finishPending(); return; }
     const target = P(pd.targets[pd.ti]), from = P(pd.from);
-    if (pd.stage === "respond") {
-      if (hasNo(target)) return; // wait for the target to decide
-      acceptCurrent(); continue;
-    }
-    if (pd.stage === "counter") {
-      if (hasNo(from)) return; // wait for the attacker to decide
-      blockCurrent(); continue;
-    }
+    // Everyone is asked, whether or not they hold a Nope!, so nobody can tell who has one.
+    if (pd.stage === "respond" || pd.stage === "counter") return;
     if (pd.stage === "pay") {
       const assets = payable(target), total = sum(assets);
       if (!assets.length) { pd.results.push(target.name + " had nothing to pay"); log(target.name + " has nothing on the table to pay with."); nextTarget(); continue; }
@@ -432,23 +429,16 @@ function render() {
   renderTimer();
   syncDock();
   autoScroll();
-  maybeAutoEnd();
+  nudgeEndTurn();
 }
-/* After the 3rd play resolves, pass the turn on automatically (a moment later, so the last play is visible). */
-let autoEndKey = null, autoEndT = null;
-function autoEndReady() {
-  return !!game && !game.winner && !game.pending && game.plays <= 0 && myTurnFree() &&
-    !(ui.mode && ui.mode.kind === "discard") && (isOnline() ? myOnlineId() === cur().id : true);
-}
-function maybeAutoEnd() {
-  if (!autoEndReady()) return;
+/* Turns never end by themselves: once the 3 plays are used, the player is reminded once to tap End turn. */
+let nudgedKey = null;
+function nudgeEndTurn() {
+  if (!game || game.winner || game.pending || game.plays > 0 || !myTurnFree() || (ui.mode && ui.mode.kind === "discard")) return;
   const key = game.id + ":" + game.turnNo;
-  if (autoEndKey === key) return;
-  autoEndKey = key;
-  const next = game.players[(game.current + 1) % game.players.length];
-  toast(cur().hand.length > 7 ? "3 plays used. Discard down to 7 to end your turn." : "3 plays used. Passing to " + next.name + "…");
-  clearTimeout(autoEndT);
-  autoEndT = setTimeout(() => { if (autoEndReady() && game.id + ":" + game.turnNo === key) tryEndTurn(); }, 1300);
+  if (nudgedKey === key) return;
+  nudgedKey = key;
+  toast(cur().hand.length > 7 ? "3 plays used. Tap End turn, then discard down to 7." : "3 plays used. Tap End turn when you're ready.");
 }
 function syncDock() { const d = $("dock"); if (d) document.documentElement.style.setProperty("--dock-h", d.offsetHeight + "px"); }
 window.addEventListener("resize", syncDock);
@@ -547,16 +537,16 @@ function renderPrompt(me) {
     } else {
       tone = "wait";
       const verb = pd.stage === "pay" ? "choosing how to pay " + coins(pd.amount) : pd.stage === "counter" ? "deciding whether to counter the Nope!" : "deciding whether to play Nope!";
-      html = '<div class="pt"><b>' + esc(pd.label) + " · " + esc(from.name) + " → " + esc(target.name) + "</b><span>" + what + " Waiting for " + esc(resp ? resp.name : "") + ", " + verb + "…</span></div>";
+      html = '<div class="pt"><b>' + esc(pd.label) + " · " + esc(from.name) + " → " + esc(target.name) + "</b><span>" + what + " Waiting for " + esc(resp ? resp.name : "") + ", " + verb + "…</span>" + slowLine() + "</div>";
     }
   } else if (!myTurnFree()) {
-    tone = "wait"; html = '<div class="pt"><b>' + esc(cur().name) + " is playing</b><span>You'll be asked if an action targets you.</span></div>";
+    tone = "wait"; html = '<div class="pt"><b>' + esc(cur().name) + " is playing</b><span>You'll be asked if an action targets you.</span>" + slowLine() + "</div>";
   } else if (ui.mode) {
     html = modePrompt(me); tone = "aim";
   } else if (ui.selected) {
     html = cardOptions(me); tone = "pick";
   } else {
-    html = '<div class="pt"><b>Your move · ' + game.plays + " play" + (game.plays === 1 ? "" : "s") + " left</b><span>" + (game.plays ? "Tap a card in your hand. Wild cards on your table can be flipped any time (free)." : "You've used your 3 plays. Your turn ends automatically.") + "</span></div>" + btn("end", "End turn →", game.plays ? "ghost" : "primary");
+    html = '<div class="pt"><b>Your move · ' + game.plays + " play" + (game.plays === 1 ? "" : "s") + " left</b><span>" + (game.plays ? "Tap a card in your hand. Wild cards on your table can be flipped any time (free)." : "You've used your 3 plays. Tap End turn to pass to the next player.") + "</span></div>" + btn("end", "End turn →", game.plays ? "ghost" : "primary");
   }
   el.className = "prompt " + tone; el.innerHTML = html;
 }
@@ -800,7 +790,11 @@ function onButton(d, el) {
     }
     case "double": { const m = ui.mode; if (!m) return; const maxD = Math.min(doublesInHand(cur()).length, game.plays - 1); m.doubles = ((m.doubles || 0) + 1) % (maxD + 1); return render(); }
     case "confirm": return confirmMode();
-    case "no": if (iCanAct()) { ui.paySel.clear(); respondNo(); render(); commit(); } return;
+    case "no":
+      if (!iCanAct()) return;
+      // Only this player sees this. Nothing changes for anyone else, so the others can't tell who holds a Nope!.
+      if (!hasNo(me)) return toast("You don't have a Nope! card. Choose " + (game.pending.stage === "counter" ? "Let it go." : "how to respond."));
+      ui.paySel.clear(); respondNo(); render(); commit(); return;
     case "accept": if (iCanAct()) { respondAccept(); render(); commit(); } return;
     case "payclear": ui.paySel.clear(); return render();
     case "pay": {
@@ -848,11 +842,11 @@ function closeModal() { $("modal").hidden = true; $("modal").innerHTML = ""; }
 function showRules() {
   openModal("How to play", `
   <p class="lead">Be the first to collect <b>3 complete property sets in different colours</b>.</p>
-  <h3>Your turn</h3><ol><li>Draw 2 cards, or 5 if your hand is empty.</li><li>Play up to <b>3 cards</b>: bank coins or actions, lay down properties, or play actions.</li><li>End with 7 cards or fewer. After your third play the turn ends by itself.</li></ol>
+  <h3>Your turn</h3><ol><li>Draw 2 cards, or 5 if your hand is empty.</li><li>Play up to <b>3 cards</b>: bank coins or actions, lay down properties, or play actions.</li><li>Tap <b>End turn</b> when you're done, with 7 cards or fewer in your hand. The turn only ends when you tap it.</li></ol>
   <h3>Paying</h3><p>Pay with coins from your bank, buildings or properties on your table, never from your hand. No change is given. If you can't cover the bill, you pay everything you have. The Rainbow Wild is worth nothing.</p>
   <h3>Coins</h3><p class="coin-key">${DENOMS.map((n) => coin(n)).join("")}<span>Each colour is a different value.</span></p>
   <h3>Taking cards (tap the table)</h3><ul><li><b>Steal</b>: tap one opponent property that isn't in a full set.</li><li><b>Swap</b>: tap their card (not from a full set), then any one of yours, even from a full set.</li><li><b>Takeover</b>: tap an opponent's complete set. Its buildings come with it.</li></ul>
-  <h3>Nope!</h3><p>When an action targets you, you can block it with a Nope! card. The attacker can Nope! you back, you can reply again, and so on. It never uses one of your 3 plays. Against Housewarming or a two-colour Rent it only protects you.</p>
+  <h3>Nope!</h3><p>When an action targets you, you can block it with a Nope! card. The attacker can Nope! you back, you can reply again, and so on. It never uses one of your 3 plays. Everyone is offered Nope! every time, whether or not they hold one, so nobody can tell who has one. Against Housewarming or a two-colour Rent it only protects you.</p>
   <h3>Rent</h3><ul><li><b>Two-colour Rent</b> charges <b>every</b> player. <b>Wild Rent</b> charges <b>one</b> player for any colour you own.</li><li><b>Rent Hike</b> doubles a Rent card and uses a play too.</li><li>A <b>House</b> adds 3 coins and a <b>Tower</b> adds 4 coins to a full set's rent (not Transit or Power).</li></ul>
   <h3>Wild properties</h3><p>Tap a wild on your table to flip or move it. It's free, any time on your turn.</p>`);
 }
@@ -936,9 +930,10 @@ function onRoomData(r) {
 async function poll() {
   if (!room || saving) return;
   try {
-    const { room: r } = await roomCall({ code: room.code, token: room.token }, "GET");
+    const { room: r, presence } = await roomCall({ code: room.code, token: room.token }, "GET");
     if (!room) return; // left while the request was in flight
     onRoomData(r);
+    if (presence) onPresence(presence);
     if (liveSupported && !live && !liveT && liveTries < 5) connectLive();
   } catch (e) { if (e.status === 403 || e.status === 404) { roomMsg(e.message, true); closeLive(); stopChat(); room = null; saveRoomLocal(); clearInterval(pollT); } }
 }
@@ -952,6 +947,7 @@ function startPolling() { poll(); setPolling(); if (liveSupported) connectLive()
 /* Live connection: the Cloudflare server pushes room and chat changes over a WebSocket the moment they happen.
    Servers without /api/live (the Node server, Hatchable) simply keep polling. */
 let live = null, liveUp = false, liveTries = 0, liveT = null, liveQueued = null, liveSupported = false;
+const PING_MS = 4000;
 function liveURL() { return (API || location.origin).replace(/^http/, "ws") + "/api/live?code=" + encodeURIComponent(room.code) + "&token=" + encodeURIComponent(room.token); }
 function connectLive() {
   closeLive();
@@ -963,6 +959,7 @@ function connectLive() {
     if (live !== ws) return; let d; try { d = JSON.parse(e.data); } catch (err) { return; }
     if (d.type === "room") { if (saving || saveQueued) liveQueued = d.room; else onRoomData(d.room); }
     else if (d.type === "chat" && d.message) addMessages([d.message]);
+    else if (d.type === "presence" && d.presence) onPresence(d.presence);
   };
   ws.onclose = () => {
     if (live !== ws) return;
@@ -974,7 +971,44 @@ function connectLive() {
   };
 }
 function closeLive() { clearTimeout(liveT); liveT = null; const ws = live; live = null; liveUp = false; if (ws) { try { ws.close(); } catch (e) {} } }
-setInterval(() => { if (live && liveUp) { try { live.send("ping"); } catch (e) {} } }, 25000);
+// Keep-alive pings are answered by the room without waking it (free), and tell it this player is still connected.
+setInterval(() => { if (live && liveUp) { try { live.send("ping"); } catch (e) {} } }, PING_MS);
+
+/* Slow connections: when the game has been waiting on another player for a while, ask the room when it last
+   heard from them. If that was too long ago, everyone else sees "Ben's internet looks slow". */
+const SLOW_MS = 12000, ASK_AFTER_MS = 6000;
+const slow = { key: null, since: 0, asked: 0, strikes: 0, name: null };
+function waitingOn() {
+  if (!isOnline() || !game || game.winner) return null;
+  const aid = actorId(), mine = myOnlineId();
+  return aid && mine && aid !== mine ? P(aid) : null;
+}
+function setSlow(name) {
+  if (slow.name === name) return;
+  slow.name = name;
+  if (name) toast(name + "'s internet looks slow. The game carries on when their connection catches up.");
+  if (game) render();
+}
+function watchSlow() {
+  const p = waitingOn();
+  const key = p ? game.id + ":" + game.turnNo + ":" + (game.pending ? game.pending.id + game.pending.stage + game.pending.ti : "") + ":" + p.id : null;
+  if (key !== slow.key) { slow.key = key; slow.since = Date.now(); slow.asked = 0; slow.strikes = 0; setSlow(null); }
+  if (!p || Date.now() - slow.since < ASK_AFTER_MS) return;
+  // Over a live connection, ask the room. Without one, the regular room check already brings the answer.
+  if (live && liveUp && Date.now() - slow.asked >= 5000) { slow.asked = Date.now(); try { live.send("presence"); } catch (e) {} }
+}
+function onPresence(seen) {
+  const p = waitingOn();
+  if (!p || !slow.key || Date.now() - slow.since < ASK_AFTER_MS || !(p.name in seen)) return;
+  const ago = seen[p.name];
+  if (ago == null || ago > SLOW_MS) { if (++slow.strikes >= 2) setSlow(p.name); }
+  else { slow.strikes = 0; setSlow(null); }
+}
+function slowLine() {
+  const p = waitingOn();
+  return p && slow.name === p.name ? '<span class="slow-note">⚠ ' + esc(p.name) + "'s internet looks slow. The game carries on when their connection catches up.</span>" : "";
+}
+setInterval(watchSlow, 1000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && room && !live) { liveTries = 0; connectLive(); } });
 async function commit() {
   if (!isOnline() || !game) return;
@@ -1105,5 +1139,5 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
 }
 
 renderNameFields();
-window.__deal = { get game() { return game; }, ui, COLORS, rentFor, stacksFor, payable, inFullSet, render, commit, live: () => liveUp }; // debugging hook
+window.__deal = { get game() { return game; }, ui, COLORS, rentFor, stacksFor, payable, inFullSet, render, commit, live: () => liveUp, newGame: (names) => newGame(names), slowName: () => slow.name }; // debugging hook
 })();

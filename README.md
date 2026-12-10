@@ -10,10 +10,11 @@ A quick card game for 2 to 5 players. Build three property sets, charge rent, an
 
 - **106-card deck**: 20 coin cards, 28 properties, 11 property wilds, 13 rent cards and 34 action cards.
 - **Tap the table to aim**: Steal, Swap, Takeover, rent, Collections, House and Tower all work by tapping cards, sets or players. Cards that can't be taken are dimmed.
-- **Nope! chains**: the targeted player gets a response prompt. The attacker can answer back, you can reply again, and so on. A Nope! never uses one of your 3 plays.
+- **Nope! chains**: the targeted player gets a response prompt. The attacker can answer back, you can reply again, and so on. A Nope! never uses one of your 3 plays. Everyone is offered Nope!, so nobody can tell who holds one.
 - **Coins you can read at a glance**: banked money shows as round coins, one colour per value.
 - **Paying debts**: pick coins, buildings or properties straight from your table. No change is given, and the Rainbow Wild can't be used to pay.
-- **Turns end themselves** after your third play (you can still end early).
+- **You end your turn** with End turn, after up to 3 plays. The first player is picked at random.
+- **Slow connection notice**: online, if the game is waiting on someone whose internet has gone quiet, everyone else is told.
 - **Instant online play**: moves and chat arrive the moment they happen.
 - **Two ways to play**:
   - *Same device*: a "pass to…" curtain keeps each player's hand private.

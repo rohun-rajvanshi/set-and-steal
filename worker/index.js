@@ -4,7 +4,8 @@
 // This Worker only answers /api/*:
 //   /api/rooms  create, join, start, save moves, leave, read the room   (same API as api/rooms.js)
 //   /api/chat   read and send room chat                                (same API as api/chat.js)
-//   /api/live   a WebSocket that pushes room and chat updates the moment they happen
+//   /api/live   a WebSocket that pushes room and chat updates the moment they happen, and answers
+//               "presence" (how long since the room last heard from each player) for the slow-connection notice
 // Each room lives in its own Durable Object ("Room"), which keeps the room, the game state and
 // the last 150 chat messages, and deletes itself after 7 days without activity.
 import { DurableObject } from "cloudflare:workers";
@@ -84,6 +85,7 @@ export class Room extends DurableObject {
     // Keep-alive pings are answered without waking the room up.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.lastPost = new Map();
+    this.lastSeen = new Map(); // player id -> last request time (kept in memory only; live connections are tracked by their pings)
   }
 
   // ---------- storage ----------
@@ -105,6 +107,22 @@ export class Room extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) { try { ws.send(text); } catch {} }
   }
   pushRoom(room) { this.broadcast({ type: "room", room: this.publicRoom(room) }); }
+  // How many milliseconds since the room last heard from each player, by name (null: never, since the room woke up).
+  // Live connections count by their keep-alive pings, which are answered without waking the room.
+  presence(room) {
+    const now = Date.now(), out = {};
+    for (const p of room.players) {
+      let t = this.lastSeen.get(p.id) || 0;
+      for (const ws of this.ctx.getWebSockets(p.id)) {
+        const a = ws.deserializeAttachment();
+        if (a && a.at > t) t = a.at;
+        const r = this.ctx.getWebSocketAutoResponseTimestamp(ws);
+        if (r && r.getTime() > t) t = r.getTime();
+      }
+      out[p.name] = t ? now - t : null;
+    }
+    return out;
+  }
 
   // ---------- rooms ----------
   async create(code, name) {
@@ -122,8 +140,10 @@ export class Room extends DurableObject {
     const token = String(input.token || "");
 
     if (method === "GET") {
-      if (!room.players.some((p) => p.token === token)) return fail(403, "Join this room before viewing its game state.");
-      return { status: 200, data: { room: this.publicRoom(room) } };
+      const viewer = room.players.find((p) => p.token === token);
+      if (!viewer) return fail(403, "Join this room before viewing its game state.");
+      this.lastSeen.set(viewer.id, Date.now());
+      return { status: 200, data: { room: this.publicRoom(room), presence: this.presence(room) } };
     }
 
     const action = String(input.action || "");
@@ -141,6 +161,7 @@ export class Room extends DurableObject {
 
     const player = room.players.find((p) => p.token === token);
     if (!player) return fail(403, "This room session is not valid. Join the room again.");
+    this.lastSeen.set(player.id, Date.now());
 
     if (action === "start") {
       if (room.hostToken !== token) return fail(403, "Only the room creator can start the game.");
@@ -180,6 +201,7 @@ export class Room extends DurableObject {
     const room = await this.load();
     const me = room && room.players.find((p) => p.token === String(input.token || ""));
     if (!me) return fail(403, "Join this room to chat.");
+    this.lastSeen.set(me.id, Date.now());
     const messages = (await this.ctx.storage.get("messages")) || [];
 
     if (method === "GET") {
@@ -209,10 +231,19 @@ export class Room extends DurableObject {
     const { 0: client, 1: server } = new WebSocketPair();
     // Hibernation API: the room sleeps between messages, so open connections cost nothing while idle.
     this.ctx.acceptWebSocket(server, [player.id]);
+    server.serializeAttachment({ id: player.id, at: Date.now() });
     server.send(JSON.stringify({ type: "room", room: this.publicRoom(room) }));
     return new Response(null, { status: 101, webSocket: client });
   }
-  async webSocketMessage() {} // clients only listen; keep-alive pings are auto-answered
+  // Clients mostly listen; keep-alive pings are answered automatically. A waiting player sends "presence"
+  // to learn whether the player everyone is waiting on is still in touch.
+  async webSocketMessage(ws, message) {
+    const a = ws.deserializeAttachment() || {};
+    ws.serializeAttachment({ ...a, at: Date.now() });
+    if (message !== "presence") return;
+    const room = await this.load();
+    if (room) { try { ws.send(JSON.stringify({ type: "presence", presence: this.presence(room) })); } catch {} }
+  }
   async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "Closed"); } catch {} }
 
   // ---------- clean-up ----------

@@ -1,4 +1,5 @@
 import { db } from '../lib/db.js';
+import { touch, presenceFor } from '../lib/presence.js';
 
 export const access = 'public';
 export const methods = ['GET', 'POST', 'OPTIONS'];
@@ -44,8 +45,10 @@ export default async function(req, res) {
     if (!found.rows.length) return res.status(404).json({error:'Room not found. Check the code and try again.'});
     const token = String(req.query.token || '');
     const players = Array.isArray(found.rows[0].players) ? found.rows[0].players : [];
-    if (!players.some(p => p.token === token)) return res.status(403).json({error:'Join this room before viewing its game state.'});
-    return res.json({room: publicRoom(found.rows[0])});
+    const viewer = players.find(p => p.token === token);
+    if (!viewer) return res.status(403).json({error:'Join this room before viewing its game state.'});
+    touch(code, viewer.id);
+    return res.json({room: publicRoom(found.rows[0]), presence: presenceFor(code, players)});
   }
 
   const body = parseBody(req.body);
@@ -93,6 +96,7 @@ export default async function(req, res) {
 
   const player = players.find(p => p.token === token);
   if (!player) return res.status(403).json({error:'This room session is not valid. Join the room again.'});
+  touch(code, player.id);
 
   if (action === 'start') {
     if (row.host_token !== token) return res.status(403).json({error:'Only the room creator can start the game.'});

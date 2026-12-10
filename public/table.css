@@ -252,6 +252,7 @@ body.targeting .stack.elig .tc .card,body.targeting .stack.picked .tc .card{filt
 .pt{flex:1;min-width:200px}
 .pt b{display:block;font:800 16px/1.2 var(--display)}
 .pt span{display:block;font-size:13.5px;color:#4e5b54;line-height:1.35;margin-top:2px}
+.pt .slow-note{margin-top:6px;padding:4px 8px;border-radius:8px;background:#fde3c4;color:#8a3d0c;font-weight:700}
 .pbtn{border:0;border-radius:11px;padding:10px 15px;font:700 14.5px var(--body);background:#ece5d3;color:var(--ink);white-space:nowrap;transition:transform .1s,background .15s}
 .pbtn:hover:not(:disabled){transform:translateY(-1px)}
 .pbtn.primary{background:var(--ink);color:var(--cream)}

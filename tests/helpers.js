@@ -69,6 +69,9 @@ export async function startLocalGame(page, names = ['Asha', 'Ben']) {
   for (let i = 0; i < names.length; i++) await page.fill('#nameFields label:nth-child(' + (i + 1) + ') input', names[i]);
   await page.click('#startBtn');
   await reveal(page);
+  // The first player is picked at random; tests start from the first name so their steps are predictable.
+  await rig(page, 'g.current = 0; D.ui.revealedFor = null;');
+  await reveal(page);
 }
 
 /** Dismiss the pass-the-device curtain if it is showing. */

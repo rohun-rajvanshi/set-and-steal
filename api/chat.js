@@ -1,4 +1,5 @@
 import { db } from '../lib/db.js';
+import { touch } from '../lib/presence.js';
 
 export const access = 'public';
 export const methods = ['GET', 'POST', 'OPTIONS'];
@@ -27,6 +28,7 @@ export default async function (req, res) {
   const code = String(src.code || '').trim().toUpperCase();
   const me = await memberOf(code, String(src.token || ''));
   if (!me) return res.status(403).json({ error: 'Join this room to chat.' });
+  touch(code, me.id);
 
   if (req.method === 'GET') {
     const after = Number(src.after) || 0;

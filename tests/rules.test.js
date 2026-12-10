@@ -1,4 +1,4 @@
-// Rules on one device: every action card, payments, the hand limit, auto end-turn and winning.
+// Rules on one device: every action card, payments, the hand limit, the random first player, End turn, Nope! for everyone and winning.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, startServer, openPage, startLocalGame, state, rig, clickHand, clickDo, clickTableCard, promptText, reveal, BANNED_TEXT } from './helpers.js';
@@ -65,6 +65,7 @@ test('Swap may give away a card from your own full set', async () => {
   const [a, b] = await state(page, 'g.players.map(p => p.id)');
   await clickHand(page, 'sw'); await clickDo(page, 'play');
   await clickTableCard(page, b, 'or'); await clickTableCard(page, a, 'b1'); await clickDo(page, 'confirm');
+  await reveal(page); await clickDo(page, 'accept');  // Ben is asked even without a Nope!
   assert.deepEqual(await state(page, 'g.players.map(p => p.props.map(c => c.id).sort())'), [['b2', 'or'], ['b1']]);
   noErrors(page);
 });
@@ -80,6 +81,7 @@ test('Takeover takes a complete set together with its House', async () => {
   await clickHand(page, 'to'); await clickDo(page, 'play');
   await page.click('[data-act="stack"][data-owner="' + b + '"][data-color="darkblue"] .stack-foot');
   await clickDo(page, 'confirm');
+  await reveal(page); await clickDo(page, 'accept');
   assert.equal(await state(page, "g.players[0].props.filter(c => c.color === 'darkblue').length"), 2);
   assert.ok(await state(page, 'g.players[0].builds.darkblue && g.players[0].builds.darkblue.house'));
   assert.equal(await state(page, 'g.players[1].props.length'), 0);
@@ -97,6 +99,8 @@ test('rent gives no change, and properties used to pay go to the collector', asy
   const b = await state(page, 'g.players[1].id');
   await clickHand(page, 'rt'); await clickDo(page, 'play'); await clickDo(page, 'confirm');
   await reveal(page);
+  assert.match(await promptText(page), /Nope/);
+  await clickDo(page, 'accept');
   assert.match(await promptText(page), /Pay 3 coins/);
   await clickTableCard(page, b, 'or'); await clickTableCard(page, b, 'pk'); await clickDo(page, 'pay');
   assert.deepEqual(await state(page, "g.players[0].props.map(c => c.color).sort()"), ['orange', 'pink', 'red', 'red']);
@@ -116,12 +120,40 @@ test('a hand over 7 cards must be cut down before the turn ends', async () => {
   noErrors(page);
 });
 
-test('the turn passes on by itself after the third play', async () => {
+test('after the third play the turn waits for End turn', async () => {
   const page = await game();
   await rig(page, "A.hand = [1,2,3,4].map(v => mk({id:'c' + v, type:'money', value:v})); g.plays = 3;");
   for (const id of ['c1', 'c2', 'c3']) { await clickHand(page, id); await clickDo(page, 'bank'); }
-  assert.match(await page.locator('#toast').innerText(), /3 plays used/);
-  await page.waitForFunction(() => window.__deal.game.current === 1, null, { timeout: 4000 });
+  assert.match(await page.locator('#toast').innerText(), /Tap End turn/);
+  await page.waitForTimeout(2500);
+  assert.equal(await state(page, 'g.current'), 0, 'the turn does not end by itself');
+  assert.match(await promptText(page), /Tap End turn/);
+  await clickDo(page, 'end');
+  assert.equal(await state(page, 'g.current'), 1);
+  noErrors(page);
+});
+
+test('the first player is picked at random', async () => {
+  const page = await game(['Asha', 'Ben', 'Cleo']);
+  const counts = await page.evaluate(() => { const c = [0, 0, 0]; for (let i = 0; i < 90; i++) { window.__deal.newGame(['A', 'B', 'C']); c[window.__deal.game.current]++; } return c; });
+  assert.ok(counts.every((n) => n > 0), 'every seat started at least once: ' + counts);
+  assert.match(await state(page, "g.log.map(l => l.text).join('|')"), /goes first, picked at random/);
+  noErrors(page);
+});
+
+test('Nope! is offered to a player without one, and pressing it changes nothing', async () => {
+  const page = await game();
+  await rig(page, `
+    A.hand = [mk({id:'dc', type:'action', effect:'debt', value:3})];
+    B.hand = [mk({id:'m1', type:'money', value:1})]; B.bank = [mk({id:'b5', type:'money', value:5})]; g.plays = 3;`);
+  await clickHand(page, 'dc'); await clickDo(page, 'play'); await clickDo(page, 'confirm');
+  await reveal(page);
+  const before = await state(page, 'JSON.stringify(g)');
+  await clickDo(page, 'no');
+  assert.match(await page.locator('#toast').innerText(), /don't have a Nope!/);
+  assert.equal(await state(page, 'JSON.stringify(g)'), before, 'nothing changed');
+  await clickDo(page, 'accept');
+  assert.equal(await state(page, "g.players[0].bank.some(c => c.id === 'b5')"), true, 'Ben paid');
   noErrors(page);
 });
 

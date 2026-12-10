@@ -1,4 +1,4 @@
-// Two players in an online room on separate "devices": steals with Nope! chains, payments, auto end-turn and chat.
+// Two players in an online room on separate "devices": steals with Nope! chains, payments, End turn, chat and the slow-connection notice.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, startServer, openPage, state, rig, clickHand, clickDo, clickTableCard, promptText, until, TARGET } from './helpers.js';
@@ -47,19 +47,26 @@ test('a Steal is blocked with Nope!, countered, and goes through', async () => {
   await clickDo(ben, 'no');
   await until(async () => /Nope/.test(await promptText(asha)), 'Asha offered a counter');
   await clickDo(asha, 'no');
+  await until(async () => /countered/.test(await promptText(ben)), 'Ben asked again, though he has no Nope! left');
+  await clickDo(ben, 'accept');
   await until(async () => (await state(ben, "g.players[0].props.some(c => c.id === 'or')")), 'orange moves to Asha on Ben\'s screen');
 });
 
 test('Housewarming: Ben pays with a coin and gets no change', async () => {
   await clickHand(asha, 'hw'); await clickDo(asha, 'play');
+  await until(async () => /Nope/.test(await promptText(ben)), 'Ben offered Nope!');
+  await clickDo(ben, 'accept');
   await until(async () => /Pay 2 coins/.test(await promptText(ben)), 'Ben asked to pay');
   await ben.click('.seat.me [data-act="bank"][data-id="b3"]'); await clickDo(ben, 'pay');
   await until(async () => (await state(asha, "g.players[0].bank.some(c => c.id === 'b3')")), 'coin arrives in Asha\'s bank');
 });
 
-test('after Asha\'s third play the turn passes to Ben on both screens', async () => {
+test('after Asha\'s third play she taps End turn and the turn passes to Ben on both screens', async () => {
   // Nope! never uses a play, so Asha has used 2 so far (Steal, Housewarming). Banking a coin is her third.
   await clickHand(asha, 'a2'); await clickDo(asha, 'bank');
+  await asha.waitForTimeout(2500);
+  assert.equal(await state(ben, 'g.current'), 0, 'the turn waits for End turn');
+  await clickDo(asha, 'end');
   await until(async () => (await state(asha, 'g.current')) === 1 && (await state(ben, 'g.current')) === 1, 'Ben\'s turn', 10000);
   assert.match(await promptText(ben), /Your move/);
 });
@@ -72,4 +79,13 @@ test('room chat delivers messages both ways', async () => {
   await ben.fill('#chatInput', 'Thanks!'); await ben.press('#chatInput', 'Enter');
   await until(async () => (await asha.locator('#chatList').innerText()).includes('Thanks!'), 'reply in Asha\'s chat');
   assert.deepEqual([...asha.errors, ...ben.errors], []);
+});
+
+test('when Ben\'s connection drops, Asha sees that his internet looks slow, and it clears', async () => {
+  // It's Ben's turn. Cut his connection.
+  await ben.context().setOffline(true);
+  await until(async () => /Ben's internet looks slow/.test(await promptText(asha)), 'slow notice for Asha', 45000);
+  await ben.context().setOffline(false);
+  await until(async () => !/internet looks slow/.test(await promptText(asha)), 'notice clears', 45000);
+  assert.deepEqual(asha.errors, []);
 });

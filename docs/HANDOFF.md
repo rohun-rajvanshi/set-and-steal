@@ -24,7 +24,7 @@ Costs: none. The Cloudflare free plan needs no card. Static files are free and u
 1. Edit files in `public/` or `worker/` (and `api/` too if the room API changes, to keep the Node server in step).
 2. If `app.js`, `table.css` or `config.js` changed: bump `?v=N` in `public/index.html`, the same `?v=N` in the `SHELL` list in `public/sw.js`, and its `VERSION` name. Installed apps only update when these change.
 3. If the saved game shape changed: raise `STATE_VERSION` in `app.js`.
-4. Run `npm run test:worker` and `npm test` (25 browser tests each, about 2 minutes). See [developing.md](developing.md) for first-time setup.
+4. Run `npm run test:worker` and `npm test` (28 browser tests each, about 3 minutes). See [developing.md](developing.md) for first-time setup.
 5. Push to `main` on GitHub. Cloudflare deploys within a minute or two (Worker → Deployments shows progress and allows rollback).
 
 ## Product decisions
@@ -40,7 +40,9 @@ Costs: none. The Cloudflare free plan needs no card. Static files are free and u
   | Transit, Power (sets) | `railroad`, `utility` |
 
 - **Money is coins.** Banked cards show as round coins coloured by value: 1 copper, 2 silver, 3 green, 4 blue, 5 gold, 10 purple. Text says "5 coins"; never "5M".
-- **Turns end by themselves** about 1.3 seconds after the third play resolves. Nope! never uses a play.
+- **The first player is picked at random** for every new game and restart, never simply the room host.
+- **Turns end only when the player taps End turn.** After the third play they're reminded once. Nope! never uses a play.
+- **Everyone is offered Nope!** whenever an action targets them, and the attacker is always offered Nope! back, whether or not they hold one. Pressing it without a card only shows that player "You don't have a Nope! card" and changes nothing, so other players can't tell who holds one.
 - **Writing style:** no em or en dashes anywhere; ranges are written "2 to 5". The tests fail if one slips in, or if any old brand or card name appears.
 
 ## Online play
@@ -48,6 +50,7 @@ Costs: none. The Cloudflare free plan needs no card. Static files are free and u
 - On Cloudflare, `/api/rooms` responses include `live: true`; the game then opens a WebSocket (`/api/live`) and the room pushes every change. Polling drops to a 15 to 20 second safety net. On servers without a live endpoint the game polls about once a second.
 - The room's Durable Object is the only place a room exists. Rooms delete themselves after 7 days without activity.
 - `worker/index.js` and `api/rooms.js` + `api/chat.js` implement the same API with the same error messages. Change both together.
+- **Slow connections:** when the game has waited on another player for 6 seconds, the waiting players ask the room when it last heard from that player (`"presence"` over the live connection; on the Node server it comes with each room check). If that was over 12 seconds ago, twice in a row, they see "Ben's internet looks slow" in the action bar and as a toast. Live connections send a keep-alive ping every 4 seconds; the room answers pings without waking up, so they cost nothing.
 
 ## Layout rules
 

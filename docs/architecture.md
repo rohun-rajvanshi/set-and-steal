@@ -56,8 +56,8 @@ Actions that affect other players create `game.pending`:
 
 `advance()` walks through the targets:
 
-- **respond:** the target decides. With no Nope! in hand they accept automatically.
-- **counter:** after a Nope!, the attacker decides whether to answer it. With none they give up automatically.
+- **respond:** the target decides. Everyone is asked, with or without a Nope! in hand, so nobody can tell who holds one. Pressing Nope! without a card only shows a message to that player.
+- **counter:** after a Nope!, the attacker decides whether to answer it. They are asked too, whether or not they hold a Nope!.
 - **pay:** the payer picks cards. If everything they own is worth no more than the debt, it's taken automatically.
 
 Whoever must decide is the **responder**. Only that player can act until `pending` clears, then play returns to the current player.
@@ -83,7 +83,7 @@ The API is deliberately small:
 | `POST /api/chat {code, token, text}` | Send a message (max 240 characters) |
 | `GET /api/live?code&token` (WebSocket) | Cloudflare only: pushed room and chat updates |
 
-- On Cloudflare, every `/api/rooms` response carries `live: true`, and the client then opens a WebSocket to `/api/live?code&token`. The room pushes `{type:"room", room}` after every join, start, save or leave, and `{type:"chat", message}` for each chat message. Durable Object hibernation means idle connections cost nothing; the client sends a `ping` every 25 seconds, answered automatically.
+- On Cloudflare, every `/api/rooms` response carries `live: true`, and the client then opens a WebSocket to `/api/live?code&token`. The room pushes `{type:"room", room}` after every join, start, save or leave, and `{type:"chat", message}` for each chat message. Durable Object hibernation means idle connections cost nothing; the client sends a `ping` every 4 seconds, answered automatically without waking the room. A client that has waited on another player for a while sends `presence`, and the room answers `{type:"presence", presence:{name: ms since last heard from}}`, using each connection's last ping. `GET /api/rooms` returns the same `presence` object on both servers.
 - With a live connection, the client still checks the room every 15 seconds and chat every 20 seconds as a safety net. Without one (Node server), it **polls** the room every 1.2 seconds and chat every 1.5 seconds. Dropped connections reconnect with back-off, and again when the page becomes visible.
 - After each move the acting player **saves** the whole state. The save only succeeds if nobody else saved first; on a conflict the client loads the newer state.
 - Only players holding the room `token` can read the state or chat.
