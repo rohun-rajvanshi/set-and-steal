@@ -1,5 +1,5 @@
 import { db } from '../lib/db.js';
-import { touch, presenceFor } from '../lib/presence.js';
+import { touch, setAway, presenceFor } from '../lib/presence.js';
 
 export const access = 'public';
 export const methods = ['GET', 'POST', 'OPTIONS'];
@@ -48,6 +48,7 @@ export default async function(req, res) {
     const viewer = players.find(p => p.token === token);
     if (!viewer) return res.status(403).json({error:'Join this room before viewing its game state.'});
     touch(code, viewer.id);
+    setAway(code, viewer.id, req.query.away === '1');
     return res.json({room: publicRoom(found.rows[0]), presence: presenceFor(code, players)});
   }
 

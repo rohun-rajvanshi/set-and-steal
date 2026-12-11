@@ -898,7 +898,7 @@ const isOnline = () => !!(room && room.status === "playing");
 function myOnlineId() { if (!game || !room) return null; const p = game.players.find((x) => x.name === room.name); return p ? p.id : null; }
 function roomMsg(m, err) { $("roomMsg").textContent = m || ""; $("roomMsg").classList.toggle("err", !!err); }
 async function roomCall(body, method = "POST") {
-  const url = API + "/api/rooms" + (method === "GET" ? "?code=" + encodeURIComponent(body.code) + "&token=" + encodeURIComponent(body.token || "") : "");
+  const url = API + "/api/rooms" + (method === "GET" ? "?code=" + encodeURIComponent(body.code) + "&token=" + encodeURIComponent(body.token || "") + (isAway() ? "&away=1" : "") : "");
   let r;
   try { r = await fetch(url, { method, headers: method === "GET" ? {} : { "Content-Type": "text/plain;charset=UTF-8" }, body: method === "GET" ? undefined : JSON.stringify(body) }); }
   catch (e) { throw new Error(navigator.onLine === false ? "You're offline. Online rooms need an internet connection; same-device games still work." : "Couldn't reach the room service. Check your connection and try again."); }
@@ -954,7 +954,7 @@ function connectLive() {
   if (!room || !window.WebSocket) return;
   let ws; try { ws = new WebSocket(liveURL()); } catch (e) { return; }
   live = ws;
-  ws.onopen = () => { if (live !== ws) return; liveUp = true; liveTries = 0; setPolling(); };
+  ws.onopen = () => { if (live !== ws) return; liveUp = true; liveTries = 0; setPolling(); try { ws.send(isAway() ? "away" : "back"); } catch (e) {} };
   ws.onmessage = (e) => {
     if (live !== ws) return; let d; try { d = JSON.parse(e.data); } catch (err) { return; }
     if (d.type === "room") { if (saving || saveQueued) liveQueued = d.room; else onRoomData(d.room); }
@@ -975,7 +975,16 @@ function closeLive() { clearTimeout(liveT); liveT = null; const ws = live; live 
 setInterval(() => { if (live && liveUp) { try { live.send("ping"); } catch (e) {} } }, PING_MS);
 
 /* Slow connections: when the game has been waiting on another player for a while, ask the room when it last
-   heard from them. If that was too long ago, everyone else sees "Ben's internet looks slow". */
+   heard from them. If that was too long ago, everyone else sees "Ben's internet looks slow".
+   A game left open keeps checking in on its own, so a player who is simply idle never shows as slow. A game in
+   the background (another app, a locked phone) tells the room it is away, and away players never show as slow
+   either: the notice is only for a player whose game is open but can't reach the room. */
+function isAway() { return document.visibilityState === "hidden"; }
+function reportAway() {
+  if (!room) return;
+  if (live && liveUp) { try { live.send(isAway() ? "away" : "back"); return; } catch (e) {} }
+  poll();
+}
 const SLOW_MS = 12000, ASK_AFTER_MS = 6000;
 const slow = { key: null, since: 0, asked: 0, strikes: 0, name: null };
 function waitingOn() {
@@ -1001,7 +1010,8 @@ function onPresence(seen) {
   const p = waitingOn();
   if (!p || !slow.key || Date.now() - slow.since < ASK_AFTER_MS || !(p.name in seen)) return;
   const ago = seen[p.name];
-  if (ago == null || ago > SLOW_MS) { if (++slow.strikes >= 2) setSlow(p.name); }
+  if (ago === "away") { slow.strikes = 0; setSlow(null); }
+  else if (ago == null || ago > SLOW_MS) { if (++slow.strikes >= 2) setSlow(p.name); }
   else { slow.strikes = 0; setSlow(null); }
 }
 function slowLine() {
@@ -1009,7 +1019,7 @@ function slowLine() {
   return p && slow.name === p.name ? '<span class="slow-note">⚠ ' + esc(p.name) + "'s internet looks slow. The game carries on when their connection catches up.</span>" : "";
 }
 setInterval(watchSlow, 1000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && room && !live) { liveTries = 0; connectLive(); } });
+document.addEventListener("visibilitychange", () => { reportAway(); if (document.visibilityState === "visible" && room && !live) { liveTries = 0; connectLive(); } });
 async function commit() {
   if (!isOnline() || !game) return;
   if (saving) { saveQueued = true; return; }

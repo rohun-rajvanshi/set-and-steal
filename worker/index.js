@@ -5,7 +5,7 @@
 //   /api/rooms  create, join, start, save moves, leave, read the room   (same API as api/rooms.js)
 //   /api/chat   read and send room chat                                (same API as api/chat.js)
 //   /api/live   a WebSocket that pushes room and chat updates the moment they happen, and answers
-//               "presence" (how long since the room last heard from each player) for the slow-connection notice
+//               "presence" (how long since the room last heard from each player, or "away") for the slow-connection notice
 // Each room lives in its own Durable Object ("Room"), which keeps the room, the game state and
 // the last 150 chat messages, and deletes itself after 7 days without activity.
 import { DurableObject } from "cloudflare:workers";
@@ -107,11 +107,14 @@ export class Room extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) { try { ws.send(text); } catch {} }
   }
   pushRoom(room) { this.broadcast({ type: "room", room: this.publicRoom(room) }); }
-  // How many milliseconds since the room last heard from each player, by name (null: never, since the room woke up).
+  // How many milliseconds since the room last heard from each player, by name (null: never, since the room woke up),
+  // or "away" when their game is in the background (another app, a locked phone). Away players are not on a slow
+  // connection, so nobody gets the slow-connection notice for them.
   // Live connections count by their keep-alive pings, which are answered without waking the room.
-  presence(room) {
-    const now = Date.now(), out = {};
+  async presence(room) {
+    const now = Date.now(), out = {}, away = (await this.ctx.storage.get("away")) || {};
     for (const p of room.players) {
+      if (away[p.id]) { out[p.name] = "away"; continue; }
       let t = this.lastSeen.get(p.id) || 0;
       for (const ws of this.ctx.getWebSockets(p.id)) {
         const a = ws.deserializeAttachment();
@@ -122,6 +125,14 @@ export class Room extends DurableObject {
       out[p.name] = t ? now - t : null;
     }
     return out;
+  }
+  // A player's game says when it goes into the background and when it comes back. Kept in storage so it
+  // survives the room going to sleep and the player's connection closing while they are away.
+  async setAway(playerId, isAway) {
+    const away = (await this.ctx.storage.get("away")) || {};
+    if (!!away[playerId] === isAway) return;
+    if (isAway) away[playerId] = Date.now(); else delete away[playerId];
+    await this.ctx.storage.put("away", away);
   }
 
   // ---------- rooms ----------
@@ -143,7 +154,8 @@ export class Room extends DurableObject {
       const viewer = room.players.find((p) => p.token === token);
       if (!viewer) return fail(403, "Join this room before viewing its game state.");
       this.lastSeen.set(viewer.id, Date.now());
-      return { status: 200, data: { room: this.publicRoom(room), presence: this.presence(room) } };
+      await this.setAway(viewer.id, input.away === "1");
+      return { status: 200, data: { room: this.publicRoom(room), presence: await this.presence(room) } };
     }
 
     const action = String(input.action || "");
@@ -235,14 +247,16 @@ export class Room extends DurableObject {
     server.send(JSON.stringify({ type: "room", room: this.publicRoom(room) }));
     return new Response(null, { status: 101, webSocket: client });
   }
-  // Clients mostly listen; keep-alive pings are answered automatically. A waiting player sends "presence"
-  // to learn whether the player everyone is waiting on is still in touch.
+  // Clients mostly listen; keep-alive pings are answered automatically. A game sends "away" when it goes into the
+  // background and "back" when it returns. A waiting player sends "presence" to learn whether the player everyone
+  // is waiting on is still in touch.
   async webSocketMessage(ws, message) {
     const a = ws.deserializeAttachment() || {};
     ws.serializeAttachment({ ...a, at: Date.now() });
+    if ((message === "away" || message === "back") && a.id) return this.setAway(a.id, message === "away");
     if (message !== "presence") return;
     const room = await this.load();
-    if (room) { try { ws.send(JSON.stringify({ type: "presence", presence: this.presence(room) })); } catch {} }
+    if (room) { try { ws.send(JSON.stringify({ type: "presence", presence: await this.presence(room) })); } catch {} }
   }
   async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "Closed"); } catch {} }
 

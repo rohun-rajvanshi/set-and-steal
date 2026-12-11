@@ -104,7 +104,7 @@ The game ends as soon as the player whose turn it is has 3 complete sets of diff
 
 - **💬 Chat:** online rooms only.
 
-In an online room, if the game is waiting on a player whose connection has gone quiet, everyone else sees a note such as "Ben's internet looks slow". The game carries on as soon as their connection catches up.
+In an online room, if the game is waiting on a player whose connection has gone quiet, everyone else sees a note such as "Ben's internet looks slow". The game carries on as soon as their connection catches up. Nobody sees this note for a player who is just thinking, or who has switched to another app or locked their phone.
 - **Rules:** a quick summary in the app.
 - **↻ Restart:** a fresh deal with the same players. In online rooms only the host can restart.
 - **🚪 Leave game / Quit game:** back to the home screen. After a refresh, the home screen offers **Rejoin** for an online room you were in.

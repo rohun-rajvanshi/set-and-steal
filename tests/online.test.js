@@ -1,4 +1,4 @@
-// Two players in an online room on separate "devices": steals with Nope! chains, payments, End turn, chat and the slow-connection notice.
+// Two players in an online room on separate "devices": steals with Nope! chains, payments, End turn, chat and the slow-connection notice (and none for a player who has only switched away).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, startServer, openPage, state, rig, clickHand, clickDo, clickTableCard, promptText, until, TARGET } from './helpers.js';
@@ -79,6 +79,22 @@ test('room chat delivers messages both ways', async () => {
   await ben.fill('#chatInput', 'Thanks!'); await ben.press('#chatInput', 'Enter');
   await until(async () => (await asha.locator('#chatList').innerText()).includes('Thanks!'), 'reply in Asha\'s chat');
   assert.deepEqual([...asha.errors, ...ben.errors], []);
+});
+
+test('when Ben switches to another app, Asha does not see a slow-connection notice', async () => {
+  // It's Ben's turn. His game goes into the background, then stops reaching the room, as on a locked phone.
+  const setVisibility = (state) => ben.evaluate((s) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await setVisibility('hidden');
+  await ben.waitForTimeout(1000);
+  await ben.context().setOffline(true);
+  await asha.waitForTimeout(25000);
+  assert.doesNotMatch(await promptText(asha), /internet looks slow/);
+  await ben.context().setOffline(false);
+  await setVisibility('visible');
+  await ben.waitForTimeout(2000);
 });
 
 test('when Ben\'s connection drops, Asha sees that his internet looks slow, and it clears', async () => {

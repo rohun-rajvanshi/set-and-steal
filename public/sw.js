@@ -1,8 +1,8 @@
 // Set & Steal service worker: lets the app open offline (same-device games work without internet).
 // Online rooms and chat (/api/...) always go to the network and are never cached.
-const VERSION = "set-and-steal-v35";
+const VERSION = "set-and-steal-v36";
 const SHELL = [
-  "./", "index.html", "app.js?v=35", "table.css?v=35", "config.js?v=35", "manifest.webmanifest",
+  "./", "index.html", "app.js?v=36", "table.css?v=36", "config.js?v=36", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.png",
 ];
 
